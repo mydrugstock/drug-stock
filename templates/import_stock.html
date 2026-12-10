@@ -1,61 +1,9 @@
-<!DOCTYPE html>
-<html lang="th">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>นำเข้าสต๊อกจาก Excel</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-<style>
-  *,*::before,*::after{animation:none!important;transition:none!important}
-  .card:hover,.btn:hover,button:hover,.type-label:hover,.back:hover{transform:none}
-  .toast .t{display:none}
-  .card{padding:16px;margin-bottom:12px}
-  .type-label{padding:10px}
-  input[type=file]{padding:9px}
-  table{min-width:0}
-  th,td{padding:9px 6px;overflow-wrap:anywhere}
-  @media(max-width:760px){
-    .nav{position:static;padding:8px 12px;flex-wrap:wrap}
-    .brand{display:none}
-    .nav-links{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
-    .nav-links a{text-align:center;padding:7px 4px}
-  }
-  .hero.mini{flex:none;margin:0 0 12px;padding:12px 12px 34px;border-radius:18px;transform:none}
-  .hero.mini::before{height:48px;transform:none}
-  .hero.mini::after{height:30px;transform:none}
-  .hero.mini h1{margin:0;font-size:1.45rem;letter-spacing:0}
-</style>
-</head>
-<body>
-
-<nav class="nav">
-  <a class="brand" href="{{ url_for('home') }}">
-    <span class="stones"><b></b><b></b><b></b><b></b></span><span>Drug Stock</span>
-  </a>
-  <div class="nav-links">
-    <a href="{{ url_for('home') }}">หน้าแรก</a>
-    <a href="{{ url_for('borrow') }}">ยืม / ขอ</a>
-    <a href="{{ url_for('return_drug') }}">คืนยา</a>
-    <a class="active" href="{{ url_for('stock') }}">สต๊อก</a>
-    <a href="{{ url_for('box') }}">จัดกล่อง</a>
-    <a href="{{ url_for('report') }}">รายงาน</a>
-  </div>
-</nav>
-
-<div class="toasts">
-  {% for message in get_flashed_messages() %}
-    <div class="toast {% if message.startswith('❌') %}err{% endif %}">
-      {{ message }}
-      <button type="button" class="x" aria-label="ปิด">×</button>
-      <span class="t"></span>
-    </div>
-  {% endfor %}
-</div>
-
+{% extends "base.html" %}
+{% block title %}นำเข้าสต๊อกจาก Excel{% endblock %}
+{% block content %}
 <main class="wrap narrow">
-  <header class="hero mini"><h1>📥 นำเข้าสต๊อกจาก Excel</h1></header>
-  <a class="back" href="{{ url_for('stock') }}">← กลับหน้าสต๊อก</a>
+  <header class="hero"><div class="ico">📥</div><h1>นำเข้าจาก Excel</h1><p>ตรวจสอบยอดก่อนบันทึกเข้าสต๊อก</p></header>
+  <a href="{{ url_for('stock') }}" class="back">← กลับหน้าสต๊อก</a>
 
   {% if preview is none %}
   <section class="card">
@@ -95,7 +43,7 @@
 
     {% if preview %}
     <div class="table-wrap">
-      <table>
+      <table style="min-width:0">
         <thead><tr><th class="l">ยา</th><th>เดิม</th><th>ใหม่</th></tr></thead>
         <tbody>
           {% for row in preview %}
@@ -125,10 +73,4 @@
   </section>
   {% endif %}
 </main>
-
-<script>
-  document.querySelectorAll(".toast .x").forEach(button =>
-    button.addEventListener("click", () => button.parentElement.remove()));
-</script>
-</body>
-</html>
+{% endblock %}
