@@ -1,1 +1,134 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>นำเข้าสต๊อกจาก Excel</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<style>
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .card:hover,.btn:hover,button:hover,.type-label:hover,.back:hover{transform:none}
+  .toast .t{display:none}
+  .card{padding:16px;margin-bottom:12px}
+  .type-label{padding:10px}
+  input[type=file]{padding:9px}
+  table{min-width:0}
+  th,td{padding:9px 6px;overflow-wrap:anywhere}
+  @media(max-width:760px){
+    .nav{position:static;padding:8px 12px;flex-wrap:wrap}
+    .brand{display:none}
+    .nav-links{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
+    .nav-links a{text-align:center;padding:7px 4px}
+  }
+  .hero.mini{flex:none;margin:0 0 12px;padding:12px 12px 34px;border-radius:18px;transform:none}
+  .hero.mini::before{height:48px;transform:none}
+  .hero.mini::after{height:30px;transform:none}
+  .hero.mini h1{margin:0;font-size:1.45rem;letter-spacing:0}
+</style>
+</head>
+<body>
 
+<nav class="nav">
+  <a class="brand" href="{{ url_for('home') }}">
+    <span class="stones"><b></b><b></b><b></b><b></b></span><span>Drug Stock</span>
+  </a>
+  <div class="nav-links">
+    <a href="{{ url_for('home') }}">หน้าแรก</a>
+    <a href="{{ url_for('borrow') }}">ยืม / ขอ</a>
+    <a href="{{ url_for('return_drug') }}">คืนยา</a>
+    <a class="active" href="{{ url_for('stock') }}">สต๊อก</a>
+    <a href="{{ url_for('box') }}">จัดกล่อง</a>
+    <a href="{{ url_for('report') }}">รายงาน</a>
+  </div>
+</nav>
+
+<div class="toasts">
+  {% for message in get_flashed_messages() %}
+    <div class="toast {% if message.startswith('❌') %}err{% endif %}">
+      {{ message }}
+      <button type="button" class="x" aria-label="ปิด">×</button>
+      <span class="t"></span>
+    </div>
+  {% endfor %}
+</div>
+
+<main class="wrap narrow">
+  <header class="hero mini"><h1>📥 นำเข้าสต๊อกจาก Excel</h1></header>
+  <a class="back" href="{{ url_for('stock') }}">← กลับหน้าสต๊อก</a>
+
+  {% if preview is none %}
+  <section class="card">
+    <h2><span class="sec-num">1</span> ดาวน์โหลดแบบฟอร์ม</h2>
+    <p class="desc">มีรายชื่อยาในระบบให้แล้ว กรอกเฉพาะช่อง "จำนวน" แถวที่เว้นว่างจะไม่ถูกแก้ ยาใหม่พิมพ์ต่อท้ายได้</p>
+    <a class="btn btn-ghost" href="{{ url_for('stock_template') }}">📄 ดาวน์โหลด Excel</a>
+  </section>
+
+  <form class="card" method="post" enctype="multipart/form-data" action="{{ url_for('import_stock') }}">
+    <h2><span class="sec-num">2</span> อัปโหลดไฟล์ที่กรอกแล้ว</h2>
+    <div class="field">
+      <input type="file" name="file" accept=".xlsx" required aria-label="ไฟล์ Excel">
+    </div>
+    <div class="type-buttons">
+      <div class="type-option">
+        <input type="radio" id="m-set" name="mode" value="set" checked>
+        <label class="type-label" for="m-set">ยอดนับจริง (แทนที่ยอดเดิม)</label>
+      </div>
+      <div class="type-option">
+        <input type="radio" id="m-add" name="mode" value="add">
+        <label class="type-label" for="m-add">ของรับเข้า (บวกเพิ่ม)</label>
+      </div>
+    </div>
+    <div class="actions"><button type="submit" class="block">ตรวจสอบก่อนบันทึก</button></div>
+  </form>
+
+  {% else %}
+  <section class="card">
+    <h2>ตรวจสอบก่อนบันทึก</h2>
+    <p class="desc">{{ 'แทนที่ยอดเดิมด้วยยอดนับ' if mode == 'set' else 'บวกเพิ่มจากยอดเดิม' }}</p>
+
+    {% if errors %}
+      <div class="info warn"><b>กรุณาแก้ไฟล์แล้วอัปโหลดใหม่</b><br>
+        {% for error in errors %}{{ error }}<br>{% endfor %}
+      </div>
+    {% endif %}
+
+    {% if preview %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th class="l">ยา</th><th>เดิม</th><th>ใหม่</th></tr></thead>
+        <tbody>
+          {% for row in preview %}
+          <tr>
+            <td class="l">{{ row.name }} <span class="badge">{{ row.unit }}</span>
+              {% if row.old is none %}<span class="badge b-org">ยาใหม่</span>{% endif %}</td>
+            <td>{{ '-' if row.old is none else '%g' % row.old }}</td>
+            <td class="num {% if row.old != row.new %}hot{% endif %}">{{ '%g' % row.new }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+
+    <div class="actions">
+      {% if preview and not errors %}
+      <form method="post" action="{{ url_for('import_stock_confirm') }}"
+            onsubmit="this.querySelector('button').disabled = true">
+        <input type="hidden" name="mode" value="{{ mode }}">
+        <input type="hidden" name="payload" value="{{ payload }}">
+        <button type="submit" class="btn-ok">ยืนยันบันทึก {{ preview|length }} รายการ</button>
+      </form>
+      {% endif %}
+      <a class="btn btn-ghost" href="{{ url_for('import_stock') }}">ยกเลิก</a>
+    </div>
+  </section>
+  {% endif %}
+</main>
+
+<script>
+  document.querySelectorAll(".toast .x").forEach(button =>
+    button.addEventListener("click", () => button.parentElement.remove()));
+</script>
+</body>
+</html>
