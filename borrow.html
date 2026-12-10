@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ยืม / ขอยา</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, "Sarabun", sans-serif; background: #f3f6f8; color: #1f2933; margin: 0; padding: 16px; }
+  main { max-width: 640px; margin: auto; background: #fff; padding: 20px; border-radius: 12px; }
+  label { display: block; margin: 14px 0 6px; font-weight: 600; }
+  input, select, button { font: inherit; padding: 10px; border: 1px solid #cbd2d9; border-radius: 8px; }
+  input, select { width: 100%; }
+  button { cursor: pointer; background: #fff; }
+  .row { display: grid; grid-template-columns: 1fr 100px auto; gap: 8px; margin-bottom: 8px; }
+  .main-button { width: 100%; margin-top: 18px; background: #0b7a75; color: #fff; border: 0; }
+  .flash { background: #fff7e0; padding: 10px; border-radius: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <a href="{{ url_for('home') }}">← หน้าแรก</a>
+  <h1>ยืม / ขอยา</h1>
+
+  {% for message in get_flashed_messages() %}
+    <p class="flash">{{ message }}</p>
+  {% endfor %}
+
+  <form id="request-form" method="post" action="{{ url_for('request_drug') }}">
+    <label for="requester">ชื่อผู้ยืม / ผู้ขอ</label>
+    <input id="requester" name="requester" required>
+
+    <label for="type">ประเภท</label>
+    <select id="type" name="transaction_type">
+      <option value="ยืม">ยืม</option>
+      <option value="ขอ">ขอ</option>
+    </select>
+
+    <label>รายการยา</label>
+    <div id="items">
+      <div class="row">
+        <select name="drug_id[]" required aria-label="ยา">
+          <option value="">-- เลือกยา --</option>
+          {% for drug in drugs %}
+            <option value="{{ drug.id }}">{{ drug.name }} (เหลือ {{ '%g' % drug.quantity }} {{ drug.unit }})</option>
+          {% endfor %}
+        </select>
+        <input type="number" name="quantity[]" min="0.01" step="any" placeholder="จำนวน" required aria-label="จำนวน">
+        <button type="button" class="remove" aria-label="ลบแถว">✕</button>
+      </div>
+    </div>
+    <button type="button" id="add">+ เพิ่มยาอีกชนิด</button>
+
+    <button type="submit" class="main-button">ยืนยันรายการทั้งหมด</button>
+  </form>
+</main>
+
+<script>
+  const items = document.getElementById("items");
+  const type = document.getElementById("type");
+  const template = items.firstElementChild.cloneNode(true);
+
+  // ยืมต้องเป็นจำนวนเต็ม ส่วนขอใส่ทศนิยมได้
+  function applyType() {
+    const borrowing = type.value === "ยืม";
+    items.querySelectorAll("input").forEach(input => {
+      input.min = borrowing ? "1" : "0.01";
+      input.step = borrowing ? "1" : "any";
+    });
+  }
+
+  document.getElementById("add").addEventListener("click", () => {
+    items.appendChild(template.cloneNode(true));
+    applyType();
+  });
+
+  items.addEventListener("click", event => {
+    if (event.target.classList.contains("remove") && items.children.length > 1) {
+      event.target.closest(".row").remove();
+    }
+  });
+
+  type.addEventListener("change", applyType);
+  applyType();
+
+  document.getElementById("request-form").addEventListener("submit", event => {
+    const lines = [...items.children].map(row => {
+      const select = row.querySelector("select");
+      const name = select.options[select.selectedIndex].text;
+      return "• " + name + " : " + row.querySelector("input").value;
+    });
+    if (!confirm("ยืนยันการ" + type.value + "?\n\n" + lines.join("\n"))) {
+      event.preventDefault();
+    }
+  });
+</script>
+</body>
+</html>
