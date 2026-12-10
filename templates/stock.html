@@ -6,6 +6,28 @@
   <a href="{{ url_for('home') }}" class="back">← กลับหน้าหลัก</a>
 
   <div class="card">
+    <h2>📥 นำเข้าจาก Excel</h2>
+    <p class="desc">ดาวน์โหลดแบบฟอร์ม กรอกช่อง "จำนวน" แล้วอัปโหลด ระบบจะให้ตรวจก่อนบันทึก</p>
+    <form method="POST" action="{{ url_for('import_stock') }}" enctype="multipart/form-data">
+      <div class="field"><input type="file" name="file" accept=".xlsx" required aria-label="ไฟล์ Excel"></div>
+      <div class="type-buttons">
+        <div class="type-option">
+          <input type="radio" id="m-set" name="mode" value="set" checked>
+          <label class="type-label" for="m-set">ยอดนับจริง (แทนที่ยอดเดิม)</label>
+        </div>
+        <div class="type-option">
+          <input type="radio" id="m-add" name="mode" value="add">
+          <label class="type-label" for="m-add">ของรับเข้า (บวกเพิ่ม)</label>
+        </div>
+      </div>
+      <div class="actions">
+        <button type="submit">🔎 ตรวจสอบไฟล์</button>
+        <a class="btn btn-ghost" href="{{ url_for('stock_template') }}">📄 ดาวน์โหลดแบบฟอร์ม</a>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
     <h2>➕ เพิ่มยาเข้าสต๊อก</h2>
     <p class="desc">ถ้าชื่อและหน่วยตรงกับที่มีอยู่ ระบบจะรวมจำนวนให้อัตโนมัติ</p>
     <form method="POST" action="{{ url_for('add_drug') }}">
