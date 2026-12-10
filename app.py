@@ -1,6 +1,9 @@
-from flask import Flask, render_template, request, redirect, url_for, flash
+from flask import Flask, render_template, request, redirect, url_for, flash, send_file
 import os
 import math
+import io
+import json
+import zipfile
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from datetime import datetime
@@ -450,6 +453,245 @@ def add_drug():
     return redirect(
         url_for("stock")
     )
+
+
+# ==================================================
+# นำเข้าสต๊อกจาก Excel
+# ดาวน์โหลดแบบฟอร์ม → กรอกยอดนับ → ตรวจ → ยืนยัน
+# ==================================================
+
+app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
+
+EXCEL_HEADERS = ["ชื่อยา", "หน่วย", "จำนวน", "ขั้นต่ำ"]
+
+
+def drug_key(name, unit):
+    return (name.strip().lower(), unit.strip().lower())
+
+
+def read_excel_rows(file):
+    """คืนค่า (rows, errors) แถวที่ช่องจำนวนว่างจะถูกข้าม"""
+
+    from openpyxl import load_workbook
+
+    sheet = load_workbook(file, data_only=True).worksheets[0]
+    lines = sheet.iter_rows(values_only=True)
+    header = [str(c or "").strip() for c in next(lines, [])]
+
+    missing = [h for h in EXCEL_HEADERS[:3] if h not in header]
+
+    if missing:
+        return [], ["ไม่พบหัวคอลัมน์: " + ", ".join(missing)]
+
+    rows, errors, seen = [], [], set()
+
+    for number, line in enumerate(lines, start=2):
+
+        def cell(title):
+            if title not in header:
+                return ""
+            index = header.index(title)
+            value = line[index] if index < len(line) else None
+            return "" if value is None else str(value).strip()
+
+        name, unit = cell("ชื่อยา"), cell("หน่วย")
+        quantity_text, min_text = cell("จำนวน"), cell("ขั้นต่ำ")
+
+        if quantity_text == "":
+            continue
+
+        if not name or not unit:
+            errors.append(f"แถว {number}: ไม่มีชื่อยาหรือหน่วย")
+            continue
+
+        try:
+            quantity = float(quantity_text.replace(",", ""))
+            minimum = (
+                float(min_text.replace(",", "")) if min_text else None
+            )
+            values = [quantity] + ([] if minimum is None else [minimum])
+
+            if any(not math.isfinite(v) or v < 0 for v in values):
+                raise ValueError
+
+        except ValueError:
+            errors.append(f"แถว {number} ({name}): ตัวเลขไม่ถูกต้อง")
+            continue
+
+        if drug_key(name, unit) in seen:
+            errors.append(f"แถว {number}: {name} ({unit}) ซ้ำในไฟล์")
+            continue
+
+        seen.add(drug_key(name, unit))
+        rows.append({
+            "name": name, "unit": unit,
+            "quantity": quantity, "min_quantity": minimum
+        })
+
+    return rows, errors
+
+
+@app.route("/stock-template.xlsx")
+def stock_template():
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+
+    conn = get_db()
+    drugs = conn.execute("SELECT * FROM drugs ORDER BY name").fetchall()
+    conn.close()
+
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "นับสต๊อก"
+    sheet.append(EXCEL_HEADERS)
+
+    for drug in drugs:
+        sheet.append([drug["name"], drug["unit"], None, drug["min_quantity"]])
+        # กันชื่อที่ขึ้นต้นด้วย = ถูกมองเป็นสูตร
+        for cell in sheet[sheet.max_row][:2]:
+            cell.data_type = "s"
+
+    for cell in sheet[1]:
+        cell.font = Font(bold=True)
+
+    for column, width in zip("ABCD", (40, 14, 14, 14)):
+        sheet.column_dimensions[column].width = width
+
+    sheet.freeze_panes = "A2"
+
+    output = io.BytesIO()
+    book.save(output)
+    output.seek(0)
+
+    return send_file(
+        output,
+        as_attachment=True,
+        download_name="stock-count.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+
+
+@app.route("/import-stock", methods=["GET", "POST"])
+def import_stock():
+
+    if request.method == "GET":
+        return render_template("import_stock.html", preview=None)
+
+    file = request.files.get("file")
+    mode = request.form.get("mode")
+
+    if not file or not file.filename.lower().endswith(".xlsx") \
+            or mode not in ("set", "add"):
+        flash("❌ กรุณาเลือกไฟล์ .xlsx")
+        return redirect(url_for("import_stock"))
+
+    try:
+        rows, errors = read_excel_rows(file)
+    except ImportError:
+        flash("❌ เซิร์ฟเวอร์ยังไม่ได้ติดตั้ง openpyxl")
+        return redirect(url_for("import_stock"))
+    except (zipfile.BadZipFile, KeyError, ValueError, OSError):
+        flash("❌ อ่านไฟล์ไม่ได้ กรุณาบันทึกเป็น .xlsx ใหม่")
+        return redirect(url_for("import_stock"))
+
+    if not rows and not errors:
+        errors = ["ไม่มีแถวที่กรอกจำนวน"]
+
+    conn = get_db()
+    drugs = conn.execute("SELECT * FROM drugs").fetchall()
+    conn.close()
+
+    current = {drug_key(d["name"], d["unit"]): d for d in drugs}
+    preview = []
+
+    for row in rows:
+        drug = current.get(drug_key(row["name"], row["unit"]))
+        old = drug["quantity"] if drug else None
+        new = row["quantity"] + (old or 0 if mode == "add" else 0)
+        preview.append(dict(row, old=old, new=new))
+
+    return render_template(
+        "import_stock.html",
+        preview=preview,
+        errors=errors,
+        mode=mode,
+        payload=json.dumps(rows, ensure_ascii=False)
+    )
+
+
+@app.route("/import-stock/confirm", methods=["POST"])
+def import_stock_confirm():
+
+    mode = request.form.get("mode")
+    conn = None
+
+    try:
+
+        rows = json.loads(request.form["payload"])
+
+        if mode not in ("set", "add") or not rows:
+            raise ValueError("invalid import")
+
+        conn = get_db()
+
+        # ล็อกแถวยา กันยอดเปลี่ยนระหว่างบันทึก
+        drugs = conn.execute(
+            "SELECT * FROM drugs ORDER BY id FOR UPDATE"
+        ).fetchall()
+
+        current = {drug_key(d["name"], d["unit"]): d for d in drugs}
+        added = updated = 0
+
+        for row in rows:
+
+            quantity = float(row["quantity"])
+            minimum = row["min_quantity"]
+
+            if not math.isfinite(quantity) or quantity < 0:
+                raise ValueError("invalid quantity")
+
+            drug = current.get(drug_key(row["name"], row["unit"]))
+
+            if drug is None:
+                conn.execute("""
+                    INSERT INTO drugs (name, quantity, unit, min_quantity)
+                    VALUES (?, ?, ?, ?)
+                """, (row["name"], quantity, row["unit"], minimum or 0))
+                added += 1
+                continue
+
+            if mode == "add":
+                quantity += drug["quantity"]
+
+            if minimum is None:
+                minimum = drug["min_quantity"]
+
+            conn.execute("""
+                UPDATE drugs
+                SET quantity = ?, min_quantity = ?
+                WHERE id = ?
+            """, (quantity, minimum, drug["id"]))
+            updated += 1
+
+        conn.commit()
+
+        flash(f"✅ นำเข้าสำเร็จ: อัปเดต {updated} รายการ, เพิ่มใหม่ {added} รายการ")
+
+    except Exception as e:
+
+        if conn:
+            conn.rollback()
+
+        print("IMPORT STOCK ERROR:", e)
+        flash("❌ นำเข้าไม่สำเร็จ ยังไม่มีข้อมูลถูกแก้ไข")
+
+    finally:
+
+        if conn:
+            conn.close()
+
+    return redirect(url_for("import_stock"))
 
 
 # ==================================================
