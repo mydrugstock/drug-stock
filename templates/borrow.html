@@ -1,97 +1,98 @@
-{% extends "base.html" %}
-{% block title %}ยืม / ขอยา{% endblock %}
-{% block content %}
-<main class="wrap narrow">
-  <header class="hero"><div class="ico">💊</div><h1>ยืม / ขอยา</h1><p>ระบบจัดการการยืมและขอยา</p></header>
-  <a href="{{ url_for('home') }}" class="back">← กลับหน้าหลัก</a>
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ยืม / ขอยา</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, "Sarabun", sans-serif; background: #f3f6f8; color: #1f2933; margin: 0; padding: 16px; }
+  main { max-width: 640px; margin: auto; background: #fff; padding: 20px; border-radius: 12px; }
+  label { display: block; margin: 14px 0 6px; font-weight: 600; }
+  input, select, button { font: inherit; padding: 10px; border: 1px solid #cbd2d9; border-radius: 8px; }
+  input, select { width: 100%; }
+  button { cursor: pointer; background: #fff; }
+  .row { display: grid; grid-template-columns: 1fr 100px auto; gap: 8px; margin-bottom: 8px; }
+  .main-button { width: 100%; margin-top: 18px; background: #0b7a75; color: #fff; border: 0; }
+  .flash { background: #fff7e0; padding: 10px; border-radius: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <a href="{{ url_for('home') }}">← หน้าแรก</a>
+  <h1>ยืม / ขอยา</h1>
 
-  <div class="card">
-    <h2>📋 ทำรายการ</h2>
-    <p class="desc">กรอกข้อมูลด้านล่างเพื่อยืมหรือขอยา</p>
+  {% for message in get_flashed_messages() %}
+    <p class="flash">{{ message }}</p>
+  {% endfor %}
 
-    <form id="borrowForm" action="{{ url_for('request_drug') }}" method="POST">
-      <div class="field">
-        <label>ชื่อผู้ขอ <span class="req">*</span></label>
-        <input type="text" name="requester" placeholder="กรอกชื่อผู้ขอ" required>
-      </div>
+  <form id="request-form" method="post" action="{{ url_for('request_drug') }}">
+    <label for="requester">ชื่อผู้ยืม / ผู้ขอ</label>
+    <input id="requester" name="requester" required>
 
-      <div class="field">
-        <label>ประเภท <span class="req">*</span></label>
-        <div class="type-buttons">
-          <div class="type-option">
-            <input type="radio" id="typeBorrow" name="transaction_type" value="ยืม" checked>
-            <label for="typeBorrow" class="type-label">🔄 ยืมยา</label>
-          </div>
-          <div class="type-option">
-            <input type="radio" id="typeRequest" name="transaction_type" value="ขอ">
-            <label for="typeRequest" class="type-label">📦 ขอยา</label>
-          </div>
-        </div>
-      </div>
+    <label for="type">ประเภท</label>
+    <select id="type" name="transaction_type">
+      <option value="ยืม">ยืม</option>
+      <option value="ขอ">ขอ</option>
+    </select>
 
-      <div class="field">
-        <label>เลือกยา <span class="req">*</span></label>
-        <div class="search"><span class="si">🔍</span>
-          <input type="text" id="drugSearch" placeholder="พิมพ์ชื่อยาเพื่อค้นหา..." autocomplete="off">
-        </div>
-
-        <div class="drug-list" id="drugList">
+    <label>รายการยา</label>
+    <div id="items">
+      <div class="row">
+        <select name="drug_id[]" required aria-label="ยา">
+          <option value="">-- เลือกยา --</option>
           {% for drug in drugs %}
-          <div class="drug-item" data-id="{{ drug['id'] }}" data-name="{{ drug['name'] | lower }}"
-               data-unit="{{ drug['unit'] }}" data-quantity="{{ drug['quantity'] }}" onclick="selectDrug(this)">
-            <div class="drug-name">{{ drug['name'] }}</div>
-            <div class="drug-stock">เหลือ {{ drug['quantity'] }} {{ drug['unit'] }}</div>
-          </div>
+            <option value="{{ drug.id }}">{{ drug.name }} (เหลือ {{ '%g' % drug.quantity }} {{ drug.unit }})</option>
           {% endfor %}
-          <div class="no-result" id="noResult" style="display:none;">🔍 ไม่พบยาที่ค้นหา</div>
-        </div>
-
-        <input type="hidden" name="drug_id" id="drug_id" required>
-        <div class="selected-drug" id="selectedDrug">✅ เลือก: <strong id="selectedDrugName"></strong></div>
+        </select>
+        <input type="number" name="quantity[]" min="0.01" step="any" placeholder="จำนวน" required aria-label="จำนวน">
+        <button type="button" class="remove" aria-label="ลบแถว">✕</button>
       </div>
+    </div>
+    <button type="button" id="add">+ เพิ่มยาอีกชนิด</button>
 
-      <div class="field">
-        <label>จำนวน <span class="req">*</span></label>
-        <input type="number" name="quantity" id="quantity" min="1" step="1" placeholder="กรอกจำนวน" required>
-        <div class="hint">💡 ระบุจำนวนที่ต้องการยืมหรือขอ</div>
-      </div>
-
-      <button type="submit" class="block">✅ ยืนยันรายการ</button>
-    </form>
-  </div>
+    <button type="submit" class="main-button">ยืนยันรายการทั้งหมด</button>
+  </form>
 </main>
-{% endblock %}
 
-{% block scripts %}
 <script>
-  const searchInput = document.getElementById("drugSearch");
-  const drugItems = document.querySelectorAll(".drug-item");
-  const noResult = document.getElementById("noResult");
+  const items = document.getElementById("items");
+  const type = document.getElementById("type");
+  const template = items.firstElementChild.cloneNode(true);
 
-  searchInput.addEventListener("input", function () {
-    const keyword = this.value.toLowerCase().trim();
-    let found = 0;
-    drugItems.forEach(function (item) {
-      if (item.dataset.name.includes(keyword)) { item.style.display = "flex"; found++; }
-      else { item.style.display = "none"; }
+  // ยืมต้องเป็นจำนวนเต็ม ส่วนขอใส่ทศนิยมได้
+  function applyType() {
+    const borrowing = type.value === "ยืม";
+    items.querySelectorAll("input").forEach(input => {
+      input.min = borrowing ? "1" : "0.01";
+      input.step = borrowing ? "1" : "any";
     });
-    noResult.style.display = found === 0 ? "block" : "none";
-  });
-
-  function selectDrug(item) {
-    document.getElementById("drug_id").value = item.dataset.id;
-    document.getElementById("selectedDrugName").textContent =
-      item.querySelector(".drug-name").textContent.trim();
-    document.getElementById("selectedDrug").style.display = "block";
-    drugItems.forEach(function (d) { d.classList.remove("selected"); });
-    item.classList.add("selected");
   }
 
-  document.getElementById("borrowForm").addEventListener("submit", function (event) {
-    if (!document.getElementById("drug_id").value) {
+  document.getElementById("add").addEventListener("click", () => {
+    items.appendChild(template.cloneNode(true));
+    applyType();
+  });
+
+  items.addEventListener("click", event => {
+    if (event.target.classList.contains("remove") && items.children.length > 1) {
+      event.target.closest(".row").remove();
+    }
+  });
+
+  type.addEventListener("change", applyType);
+  applyType();
+
+  document.getElementById("request-form").addEventListener("submit", event => {
+    const lines = [...items.children].map(row => {
+      const select = row.querySelector("select");
+      const name = select.options[select.selectedIndex].text;
+      return "• " + name + " : " + row.querySelector("input").value;
+    });
+    if (!confirm("ยืนยันการ" + type.value + "?\n\n" + lines.join("\n"))) {
       event.preventDefault();
-      alert("กรุณาเลือกยาก่อน");
     }
   });
 </script>
-{% endblock %}
+</body>
+</html>
