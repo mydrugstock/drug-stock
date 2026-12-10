@@ -1,5 +1,6 @@
 from flask import Flask, render_template, request, redirect, url_for, flash
 import os
+import math
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from datetime import datetime
@@ -571,264 +572,131 @@ def delete_drug(drug_id):
 
 
 # ==================================================
-# ยืม / ขอ
+# ยืม / ขอ (หลายชนิดในครั้งเดียว)
 # ==================================================
 
 @app.route("/request-drug", methods=["POST"])
 def request_drug():
 
-    try:
+    requester = request.form.get("requester", "").strip()
+    transaction_type = request.form.get("transaction_type", "")
+    drug_ids = request.form.getlist("drug_id[]")
+    quantities = request.form.getlist("quantity[]")
 
-        requester = request.form[
-            "requester"
-        ].strip()
-
-        drug_id = int(
-            request.form["drug_id"]
-        )
-
-        quantity = float(
-            request.form["quantity"]
-        )
-
-        transaction_type = request.form[
-            "transaction_type"
-        ]
-
-    except (ValueError, KeyError):
-
-        flash(
-            "❌ ข้อมูลไม่ถูกต้อง"
-        )
-
-        return redirect(
-            url_for("borrow")
-        )
+    def fail(message):
+        flash(message)
+        return redirect(url_for("borrow"))
 
     if requester == "":
+        return fail("❌ กรุณากรอกชื่อผู้ยืม/ผู้ขอ")
 
-        flash(
-            "❌ กรุณากรอกชื่อผู้ยืม/ผู้ขอ"
-        )
+    if transaction_type not in ("ยืม", "ขอ"):
+        return fail("❌ ไม่พบประเภทการทำรายการ")
 
-        return redirect(
-            url_for("borrow")
-        )
+    if not drug_ids or len(drug_ids) != len(quantities):
+        return fail("❌ ข้อมูลไม่ถูกต้อง")
 
-    if quantity <= 0:
+    # รวมจำนวน กรณีเลือกยาชนิดเดียวกันหลายแถว
+    items = {}
 
-        flash(
-            "❌ จำนวนต้องมากกว่า 0"
-        )
+    try:
+        for drug_id_text, quantity_text in zip(drug_ids, quantities):
+            drug_id = int(drug_id_text)
+            quantity = float(quantity_text)
 
-        return redirect(
-            url_for("borrow")
-        )
+            if not math.isfinite(quantity) or quantity <= 0:
+                return fail("❌ จำนวนต้องมากกว่า 0")
+
+            if transaction_type == "ยืม" and not quantity.is_integer():
+                return fail("❌ การยืมต้องเป็นจำนวนเต็ม เช่น 1, 2, 5")
+
+            items[drug_id] = items.get(drug_id, 0) + quantity
+
+    except ValueError:
+        return fail("❌ กรุณาเลือกยาและกรอกจำนวนให้ครบทุกแถว")
 
     conn = get_db()
 
     try:
 
-        drug = conn.execute("""
-            SELECT *
-            FROM drugs
-            WHERE id = ?
-            FOR UPDATE
-        """, (
-            drug_id,
-        )).fetchone()
+        # ==================================================
+        # ตรวจสต๊อกให้ครบทุกชนิดก่อน
+        # ถ้ามีชนิดใดไม่พอ จะไม่บันทึกเลยสักรายการ
+        # (ล็อกแถวเรียงตาม id เพื่อกัน deadlock)
+        # ==================================================
 
-        if drug is None:
+        drugs = {}
+        problems = []
 
+        for drug_id in sorted(items):
+
+            drug = conn.execute("""
+                SELECT *
+                FROM drugs
+                WHERE id = ?
+                FOR UPDATE
+            """, (drug_id,)).fetchone()
+
+            if drug is None:
+                problems.append("ไม่พบยาที่เลือก")
+
+            elif items[drug_id] > drug["quantity"]:
+                problems.append(
+                    f"{drug['name']} มีในคลังเพียง "
+                    f"{drug['quantity']:g} {drug['unit']}"
+                )
+
+            drugs[drug_id] = drug
+
+        if problems:
             conn.rollback()
-            conn.close()
-
-            flash(
-                "❌ ไม่พบยาที่เลือก"
-            )
-
-            return redirect(
-                url_for("borrow")
-            )
-
-        if quantity > drug["quantity"]:
-
-            conn.rollback()
-            conn.close()
-
-            flash(
-                f"❌ ยา {drug['name']} "
-                f"มีในคลังเพียง "
-                f"{drug['quantity']:g} "
-                f"{drug['unit']}"
-            )
-
-            return redirect(
-                url_for("borrow")
+            return fail(
+                "❌ ยังไม่ได้บันทึกรายการใดเลย: "
+                + " | ".join(problems)
             )
 
         transaction_date = now()
+        summary = []
 
-        # ==================================================
-        # ยืม
-        # ==================================================
+        for drug_id, quantity in items.items():
 
-        if transaction_type == "ยืม":
-
-            if not quantity.is_integer():
-
-                conn.rollback()
-                conn.close()
-
-                flash(
-                    f"❌ การยืมยาแบบรายชิ้น "
-                    f"ต้องเป็นจำนวนเต็ม "
-                    f"เช่น 1, 2, 5 {drug['unit']}"
-                )
-
-                return redirect(
-                    url_for("borrow")
-                )
-
-            number_of_units = int(
-                quantity
-            )
-
-            new_quantity = (
-                drug["quantity"] - quantity
-            )
+            drug = drugs[drug_id]
+            loan_id = None
 
             conn.execute("""
                 UPDATE drugs
-                SET quantity = ?
+                SET quantity = quantity - ?
                 WHERE id = ?
-            """, (
-                new_quantity,
-                drug_id
-            ))
+            """, (quantity, drug_id))
 
-            # ==================================================
-            # สร้างรายการยืม
-            # ==================================================
+            if transaction_type == "ยืม":
 
-            cursor = conn.execute("""
-                INSERT INTO external_loans
-                (
-                    borrower,
-                    drug_id,
-                    quantity,
-                    remaining_percent,
-                    used_quantity,
-                    status,
-                    borrow_date,
-                    return_date
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                RETURNING id
-            """, (
-                requester,
-                drug_id,
-                quantity,
-                None,
-                None,
-                "ยังไม่คืน",
-                transaction_date,
-                None
-            ))
-
-            loan_id = cursor.fetchone()["id"]
-
-            # ==================================================
-            # สร้าง loan_units
-            # ==================================================
-
-            for unit_number in range(
-                1,
-                number_of_units + 1
-            ):
-
-                conn.execute("""
-                    INSERT INTO loan_units
+                loan_id = conn.execute("""
+                    INSERT INTO external_loans
                     (
-                        loan_id,
-                        unit_number,
+                        borrower,
+                        drug_id,
+                        quantity,
                         remaining_percent,
                         used_quantity,
-                        returned_quantity,
                         status,
+                        borrow_date,
                         return_date
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    RETURNING id
                 """, (
-                    loan_id,
-                    unit_number,
-                    None,
-                    None,
-                    None,
-                    "ยังไม่คืน",
-                    None
-                ))
+                    requester, drug_id, quantity, None, None,
+                    "ยังไม่คืน", transaction_date, None
+                )).fetchone()["id"]
 
-            # ==================================================
-            # ประวัติการยืม
-            # ==================================================
+                for unit_number in range(1, int(quantity) + 1):
 
-            conn.execute("""
-                INSERT INTO transactions
-                (
-                    requester,
-                    drug_id,
-                    quantity,
-                    transaction_type,
-                    transaction_date,
-                    cancelled,
-                    loan_id,
-                    box_loan_id
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                requester,
-                drug_id,
-                quantity,
-                "ยืม",
-                transaction_date,
-                0,
-                loan_id,
-                None
-            ))
-
-            conn.commit()
-            conn.close()
-
-            flash(
-                f"✅ ยืม {drug['name']} "
-                f"{quantity:g} {drug['unit']} สำเร็จ "
-                f"| ระบบแยกติดตามเป็นรายชิ้น "
-                f"{number_of_units} ชิ้นแล้ว"
-            )
-
-            return redirect(
-                url_for("borrow")
-            )
-
-        # ==================================================
-        # ขอ
-        # ==================================================
-
-        if transaction_type == "ขอ":
-
-            new_quantity = (
-                drug["quantity"] - quantity
-            )
-
-            conn.execute("""
-                UPDATE drugs
-                SET quantity = ?
-                WHERE id = ?
-            """, (
-                new_quantity,
-                drug_id
-            ))
+                    conn.execute("""
+                        INSERT INTO loan_units
+                        (loan_id, unit_number, status)
+                        VALUES (?, ?, ?)
+                    """, (loan_id, unit_number, "ยังไม่คืน"))
 
             conn.execute("""
                 INSERT INTO transactions
@@ -844,56 +712,30 @@ def request_drug():
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """, (
-                requester,
-                drug_id,
-                quantity,
-                "ขอ",
-                transaction_date,
-                0,
-                None,
-                None
+                requester, drug_id, quantity, transaction_type,
+                transaction_date, 0, loan_id, None
             ))
 
-            conn.commit()
-            conn.close()
+            summary.append(f"{drug['name']} {quantity:g} {drug['unit']}")
 
-            flash(
-                f"✅ ขอ {drug['name']} "
-                f"{quantity:g} {drug['unit']} สำเร็จ"
-            )
-
-            return redirect(
-                url_for("borrow")
-            )
-
-        conn.rollback()
-        conn.close()
+        conn.commit()
 
         flash(
-            "❌ ไม่พบประเภทการทำรายการ"
-        )
-
-        return redirect(
-            url_for("borrow")
+            f"✅ {transaction_type}สำเร็จ {len(summary)} ชนิด: "
+            + ", ".join(summary)
         )
 
     except Exception as e:
 
         conn.rollback()
+        print("REQUEST DRUG ERROR:", e)
+        flash("❌ เกิดข้อผิดพลาดในการทำรายการ")
+
+    finally:
+
         conn.close()
 
-        print(
-            "REQUEST DRUG ERROR:",
-            e
-        )
-
-        flash(
-            "❌ เกิดข้อผิดพลาดในการทำรายการ"
-        )
-
-        return redirect(
-            url_for("borrow")
-        )
+    return redirect(url_for("borrow"))
 
 
 # ==================================================
